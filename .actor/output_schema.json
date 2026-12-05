@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "object",
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["total", "critical", "high"]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule_id": { "type": "string" },
+          "severity": { "type": "string", "enum": ["CRITICAL", "HIGH"] },
+          "title": { "type": "string" },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "snippet": { "type": "string" },
+          "fix": { "type": "string" }
+        },
+        "required": ["rule_id", "severity", "title", "file", "line", "snippet", "fix"]
+      }
+    },
+    "format": { "type": "string", "enum": ["json", "markdown"] },
+    "report_text": { "type": "string" }
+  },
+  "required": ["summary", "findings", "format", "report_text"]
+}

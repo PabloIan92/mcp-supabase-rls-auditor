@@ -1,0 +1,15 @@
+{
+  "actorSpecification": 1,
+  "name": "mcp-supabase-rls-auditor",
+  "title": "Supabase RLS & RPC Security Auditor MCP",
+  "description": "Deterministic static audit of Supabase SQL migrations and client code for RLS gaps, SECURITY DEFINER function issues, orphaned RPC calls, and exposed secrets. Zero runtime dependencies, reads only supplied project data.",
+  "version": "1.0",
+  "buildTag": "latest",
+  "usesStandbyMode": true,
+  "webServerMcpPath": "/mcp",
+  "dockerfile": "../Dockerfile",
+  "input": "./input_schema.json",
+  "output": "./output_schema.json",
+  "openapi": "./openapi.json",
+  "readme": "../README.md"
+}

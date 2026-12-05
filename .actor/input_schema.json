@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "required": ["project_path"],
+  "properties": {
+    "project_path": {
+      "type": "string",
+      "description": "Absolute path to the Supabase project directory inside the container (e.g., /app/project). Must contain SQL migration files and/or client source code.",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "format": {
+      "type": "string",
+      "enum": ["json", "markdown"],
+      "default": "json",
+      "description": "Output format for the audit report."
+    },
+    "fail_on": {
+      "type": "string",
+      "enum": ["critical", "high", "none"],
+      "default": "none",
+      "description": "Severity threshold that causes the tool to return a non-zero exit code equivalent."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,118 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Supabase RLS & RPC Security Auditor MCP",
+    "version": "1.0.0",
+    "description": "Deterministic static audit of Supabase SQL migrations and client code for RLS gaps, SECURITY DEFINER function issues, orphaned RPC calls, and exposed secrets."
+  },
+  "servers": [
+    { "url": "https://{actorId}.apify.actor", "variables": { "actorId": { "default": "mcp-supabase-rls-auditor" } } }
+  ],
+  "paths": {
+    "/mcp": {
+      "post": {
+        "summary": "MCP Streamable HTTP endpoint",
+        "operationId": "mcpRequest",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MCPRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful MCP response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/MCPResponse" } },
+              "text/event-stream": { "schema": { "type": "string" } }
+            }
+          },
+          "401": { "description": "Invalid or missing Apify token" },
+          "413": { "description": "Payload too large (max 128KB)" },
+          "500": { "description": "Internal server error" }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health check",
+        "operationId": "healthCheck",
+        "responses": {
+          "200": {
+            "description": "Service healthy",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "status": { "type": "string", "enum": ["ok"] } } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "schemas": {
+      "MCPRequest": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": { "type": "string", "enum": ["2.0"] },
+          "id": { "type": ["string", "number", "null"] },
+          "method": { "type": "string" },
+          "params": { "type": "object" }
+        },
+        "required": ["jsonrpc", "method"]
+      },
+      "MCPResponse": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": { "type": "string", "enum": ["2.0"] },
+          "id": { "type": ["string", "number", "null"] },
+          "result": { "type": "object" },
+          "error": { "type": "object" }
+        },
+        "required": ["jsonrpc"]
+      },
+      "AuditInput": {
+        "type": "object",
+        "required": ["project_path"],
+        "properties": {
+          "project_path": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "format": { "type": "string", "enum": ["json", "markdown"], "default": "json" },
+          "fail_on": { "type": "string", "enum": ["critical", "high", "none"], "default": "none" }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "properties": {
+          "rule_id": { "type": "string" },
+          "severity": { "type": "string", "enum": ["CRITICAL", "HIGH"] },
+          "title": { "type": "string" },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "snippet": { "type": "string" },
+          "fix": { "type": "string" }
+        },
+        "required": ["rule_id", "severity", "title", "file", "line", "snippet", "fix"]
+      },
+      "AuditOutput": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer" },
+              "critical": { "type": "integer" },
+              "high": { "type": "integer" }
+            },
+            "required": ["total", "critical", "high"]
+          },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/Finding" } },
+          "format": { "type": "string", "enum": ["json", "markdown"] },
+          "report_text": { "type": "string" }
+        },
+        "required": ["summary", "findings", "format", "report_text"]
+      }
+    }
+  }
+}

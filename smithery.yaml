@@ -1,0 +1,35 @@
+name: mcp-supabase-rls-auditor
+description: Deterministic Supabase RLS, RPC, and secret auditor. Zero runtime dependencies, reads only supplied project data.
+homepage: https://github.com/PabloIan92/mcp-supabase-rls-auditor
+repository: https://github.com/PabloIan92/mcp-supabase-rls-auditor
+license: MIT
+keywords:
+  - supabase
+  - rls
+  - security
+  - audit
+  - mcp
+  - apify
+  - postgres
+  - row-level-security
+  - rpc
+  - secrets
+categories:
+  - security
+  - developer-tools
+  - databases
+startCommand:
+  type: stdio
+  command: python
+  args:
+    - -m
+    - src.main
+  env:
+    - name: APIFY_API_TOKEN
+      required: true
+      secret: true
+      description: Apify API token for authentication
+    - name: APIFY_ACTOR_ID
+      required: false
+      description: Actor ID for Standby mode (default: mcp-supabase-rls-auditor)
+      default: mcp-supabase-rls-auditor

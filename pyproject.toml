@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-supabase-rls-auditor"
+version = "1.0.0"
+description = "Zero-runtime-dependency Supabase RLS and client security auditor as an Apify Standby MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.9.0",
+    "apify>=1.4.0",
+]
+
+[project.scripts]
+mcp-supabase-rls-auditor = "src.main:main"
+
+[tool.setuptools.packages.find]
+include = ["src*"]

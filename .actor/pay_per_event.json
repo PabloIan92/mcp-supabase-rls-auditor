@@ -1,0 +1,7 @@
+{
+  "supabase-rls-audit": {
+    "eventTitle": "Supabase RLS & RPC security audit",
+    "eventDescription": "One successfully returned Supabase project security audit covering RLS policies, SECURITY DEFINER functions, orphaned RPC calls, and exposed secrets.",
+    "eventPriceUsd": 0.05
+  }
+}
