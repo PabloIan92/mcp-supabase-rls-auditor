@@ -1,25 +1,18 @@
 {
+  "title": "Supabase RLS & RPC Security Auditor MCP Input",
+  "description": "This Actor runs in Standby mode as an HTTP MCP server at /mcp. Connect an MCP client to the Standby URL with your Apify API token to invoke audit_supabase_project.",
   "type": "object",
-  "required": ["project_path"],
+  "schemaVersion": 1,
   "properties": {
-    "project_path": {
+    "mode": {
+      "title": "Server mode",
       "type": "string",
-      "description": "Absolute path to the Supabase project directory inside the container (e.g., /app/project). Must contain SQL migration files and/or client source code.",
-      "minLength": 1,
-      "maxLength": 500
-    },
-    "format": {
-      "type": "string",
-      "enum": ["json", "markdown"],
-      "default": "json",
-      "description": "Output format for the audit report."
-    },
-    "fail_on": {
-      "type": "string",
-      "enum": ["critical", "high", "none"],
-      "default": "none",
-      "description": "Severity threshold that causes the tool to return a non-zero exit code equivalent."
+      "description": "Keep 'standby' to expose the Streamable HTTP MCP server at /mcp.",
+      "editor": "select",
+      "default": "standby",
+      "enum": ["standby"],
+      "enumTitles": ["Standby MCP Server (/mcp)"]
     }
   },
-  "additionalProperties": false
+  "required": []
 }
