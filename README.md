@@ -122,3 +122,10 @@ curl -X POST http://localhost:3000/mcp \
 ## License
 
 MIT — see the [LICENSE](LICENSE) file if present.
+
+
+## Glama MCP Server Listing
+
+[![PabloIan92/mcp-supabase-rls-auditor MCP server](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor/badges/score.svg)](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
+
+Browse the server's tools, check its quality score, and test it online using [MCP Inspector](https://glama.ai/mcp/inspector) on the [Glama MCP server listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor).
