@@ -1,5 +1,8 @@
 # Supabase RLS & RPC Security Auditor MCP
 
+[![Apify Actor](https://img.shields.io/badge/Apify-Standby%20MCP%20Actor-08AEE9?logo=apify)](https://apify.com/pabloian92/mcp-supabase-rls-auditor)
+[![Glama MCP Server](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor/badges/score.svg)](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
+
 An Apify Standby MCP server for Supabase projects. It serves one deterministic tool over Streamable HTTP at `/mcp` that statically audits SQL migrations and client code for RLS gaps, `SECURITY DEFINER` function issues, orphaned RPC calls, and exposed secrets. It reads only the data supplied in each call and makes no network changes.
 
 ## Tool
@@ -38,7 +41,7 @@ The server listens on `ACTOR_WEB_SERVER_PORT` or port 3000 and provides `GET /he
 {
   "mcpServers": {
     "supabase-rls-auditor": {
-      "url": "https://YOUR-STANDBY-URL.apify.actor/mcp",
+      "url": "https://pabloian92--mcp-supabase-rls-auditor.apify.actor/mcp",
       "headers": { "Authorization": "Bearer YOUR_APIFY_API_TOKEN" }
     }
   }
