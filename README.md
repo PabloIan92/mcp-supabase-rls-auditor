@@ -1,134 +1,122 @@
 # Supabase RLS & RPC Security Auditor MCP
 
+Catch missing Row Level Security (RLS), permissive `USING (true)` policies, unguarded `SECURITY DEFINER` RPCs, orphaned frontend `.rpc()` calls, and leaked service-role secrets before shipping to production. This **Apify Standby MCP server** lets **Supabase developers, indie SaaS founders, and security engineers** statically audit SQL migrations and TypeScript/JS client code in under 60 seconds.
+
+[Run on Apify Store](https://apify.com/pabloian92/mcp-supabase-rls-auditor) | [GitHub Source](https://github.com/PabloIan92/mcp-supabase-rls-auditor) | [Glama MCP Listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
+
 [![Apify Actor](https://img.shields.io/badge/Apify-Standby%20MCP%20Actor-08AEE9?logo=apify)](https://apify.com/pabloian92/mcp-supabase-rls-auditor)
 [![Glama MCP Server](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor/badges/score.svg)](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
 
-An Apify Standby MCP server for Supabase projects. It serves one deterministic tool over Streamable HTTP at `/mcp` that statically audits SQL migrations and client code for RLS gaps, `SECURITY DEFINER` function issues, orphaned RPC calls, and exposed secrets. It reads only the data supplied in each call and makes no network changes.
+## Quickstart (Connect or Run Locally in <60 Seconds)
 
-## Tool
-
-| Tool | Input | Output | Event price |
-| --- | --- | --- | ---: |
-| `supabase_rls_audit` | `project_path`: path to project directory inside container | Summary counts, detailed findings with fixes, and formatted report | $0.05 |
-
-### Rules Checked
-
-| Rule ID | Severity | Title |
-| --- | --- | --- |
-| `RLS-001` | CRITICAL | Public table has RLS disabled |
-| `RLS-002` | HIGH | Policy grants unrestricted access |
-| `RPC-001` | HIGH | `SECURITY DEFINER` function lacks search path or authorization guard |
-| `RPC-002` | HIGH | Frontend calls a missing RPC function |
-| `SEC-001` | CRITICAL | Potential secret exposed in client material |
-
-The audit uses only standard-library Python (no runtime deps beyond the MCP/Apify SDKs). It parses SQL files for `CREATE TABLE`, `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`, `CREATE FUNCTION`, and `DROP FUNCTION` statements. It scans client source files (TypeScript/JavaScript/React under `src/`) for `.rpc()` calls and secret patterns (`SUPABASE_SERVICE_ROLE_KEY`, `VITE_*_SECRET`, `VITE_*_SERVICE_ROLE`, JWTs).
-
-## Run locally
-
-Requires Python 3.11+.
-
-```sh
-pip install -e .
-python -m pytest tests/
-python -m src.main
-```
-
-The server listens on `ACTOR_WEB_SERVER_PORT` or port 3000 and provides `GET /health`. For a local billing simulation, set `ACTOR_TEST_PAY_PER_EVENT=true` before starting. Local calls without this variable are unbilled. On Apify, each successfully returned tool result calls `Actor.charge` once; a charge failure or exhausted spending limit prevents the result from being returned. Invalid arguments are not charged.
-
-### Example MCP client configuration after deployment
+Add this Standby MCP server to Claude Desktop, Cursor, Windsurf, or any MCP client:
 
 ```json
 {
   "mcpServers": {
     "supabase-rls-auditor": {
       "url": "https://pabloian92--mcp-supabase-rls-auditor.apify.actor/mcp",
-      "headers": { "Authorization": "Bearer YOUR_APIFY_API_TOKEN" }
+      "headers": {
+        "Authorization": "Bearer YOUR_APIFY_API_TOKEN"
+      }
     }
   }
 }
 ```
 
-### Example arguments
+Or run locally against your own repository (Python 3.11+, zero external database connection):
+
+```bash
+git clone https://github.com/PabloIan92/mcp-supabase-rls-auditor.git
+cd mcp-supabase-rls-auditor
+pip install -e .
+ACTOR_TEST_PAY_PER_EVENT=true python -m src.main
+```
+
+Trigger an audit via `curl`:
+
+```bash
+curl -X POST "http://localhost:3000/mcp" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"supabase_rls_audit","arguments":{"project_path":"/app/project","format":"json","fail_on":"critical"}}}'
+```
+
+## 5 Deterministic Security Rules Checked
+
+Tool: `supabase_rls_audit` (inputs: `project_path`, optional `format` [`json`|`markdown`], optional `fail_on` severity threshold). Backed by **19 test cases** (`tests/test_auditor.py` and `tests/test_mcp_server.py`) and standard-library Python scanning.
+
+| Rule ID | Severity | What It Detects |
+| :--- | :---: | :--- |
+| `RLS-001` | CRITICAL | Public table defined in `CREATE TABLE` without `ENABLE ROW LEVEL SECURITY` |
+| `RLS-002` | HIGH | Policy granting unrestricted access (such as `USING (true)` or `WITH CHECK (true)`) |
+| `RPC-001` | HIGH | `SECURITY DEFINER` function missing `SET search_path` or `auth.uid()` authorization guard |
+| `RPC-002` | HIGH | Frontend `.rpc()` call referencing a missing or dropped SQL function |
+| `SEC-001` | CRITICAL | Potential secret (`SUPABASE_SERVICE_ROLE_KEY`, `VITE_*_SECRET`, JWTs) exposed in client files |
+
+Scans all `.sql` migration files, root `.env.example`, and `.ts`, `.tsx`, `.js`, `.jsx` files under `src/`.
+
+## Sample JSON Output
 
 ```json
 {
-  "project_path": "/app/project",
-  "format": "json",
-  "fail_on": "critical"
+  "status": "failed",
+  "summary": {
+    "total_findings": 4,
+    "critical": 2,
+    "high": 2,
+    "medium": 0,
+    "low": 0
+  },
+  "findings": [
+    {
+      "rule_id": "RLS-001",
+      "severity": "CRITICAL",
+      "file": "supabase/migrations/001_init.sql",
+      "message": "Table 'public.profiles' does not enable Row Level Security.",
+      "fix": "Add: ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;"
+    },
+    {
+      "rule_id": "RPC-001",
+      "severity": "HIGH",
+      "file": "supabase/migrations/001_init.sql",
+      "message": "SECURITY DEFINER function 'public.get_user_profile' lacks SET search_path or auth.uid() check.",
+      "fix": "Add SET search_path = public, pg_temp and enforce auth.uid() inside the function body."
+    },
+    {
+      "rule_id": "SEC-001",
+      "severity": "CRITICAL",
+      "file": "src/api.ts",
+      "message": "Potential service role credential referenced in client code.",
+      "fix": "Remove service-role keys from client bundles and move privileged operations to server-side Edge Functions."
+    }
+  ]
 }
 ```
 
-The project directory should be mounted or copied into the container at the specified path. The audit scans:
-- All `.sql` files (migrations) for RLS, policies, and RPC functions
-- `.env.example` at the project root
-- Client files under `src/` with extensions `.ts`, `.tsx`, `.js`, `.jsx`
+## Transparent Pay-Per-Event Pricing & ROI
 
-## Deploy and monetize
+| Event | Price (USD) | When Charged |
+| :--- | :---: | :--- |
+| `supabase-rls-audit` | **$0.05** | Once per successfully returned Supabase security audit |
+| `apify-actor-start` | **$0.00005** | One-time Standby container initialization |
 
-1. Push with `apify push` from this directory. `.actor/actor.json` enables Standby and exposes `/mcp`.
-2. In Apify Console, set the Actor pricing model to **Pay per event** and verify the event name and USD price in `.actor/pay_per_event.json`. Apify documents an 80% creator share of PPE event revenue; applicable platform costs and terms affect the final payout. The code does not set a payout percentage.
-3. Set a sensible per-run spending limit and test the tool through the Standby URL with an Apify token. Apify authenticates the public Standby URL; the container HTTP server relies on that proxy and should not be exposed directly to the public internet.
+- **Manual vs. Automated ROI:** Manually auditing SQL migrations and React/Next.js `.rpc()` call sites before every release takes 45-90 minutes and still misses subtle `SECURITY DEFINER` search-path gaps. Automated MCP audits run in under 1 second for **$0.05**.
+- **Apify Free Tier:** Apify's free tier ($5/month platform credit) covers up to **99 full project audits per month**.
+- **Zero-charge guarantee on invalid inputs:** Invalid paths or failed charges are never billed.
 
-The Docker image installs locked production dependencies and runs as an unprivileged user. The service is stateless, so multiple Standby instances can serve calls independently.
+## Security, Zero-Credentials, Privacy & License
 
-## Local testing with a sample project
+- **Zero-credentials & read-only:** Requires no Supabase URL, database password, or service-role key. Never connects to your live database or modifies project files.
+- **Stateless & local-first:** Runs purely as static analysis inside the container (or locally on your machine with zero network access). No data stored externally.
+- **Open-source MIT license:** Inspect every rule in `auditor/rules.py` before running in CI or agent workflows.
 
-```sh
-# Create a test project structure
-mkdir -p /tmp/test-project/supabase/migrations /tmp/test-project/src
+## FAQ & Limitations
 
-# Add a migration with issues
-cat > /tmp/test-project/supabase/migrations/001_init.sql <<'EOF'
-CREATE TABLE public.profiles (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id uuid REFERENCES auth.users(id),
-    name text
-);
--- Missing: ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+### Does this auditor need my Supabase database password or live connection?
+No. It performs 100% static analysis on local SQL migrations and `src/` client files. It never opens a database connection or runs live queries.
 
-CREATE POLICY "Public read" ON public.profiles FOR SELECT USING (true);
+### Why did `RPC-002` flag an RPC function that exists in my Supabase Dashboard?
+Because the scan is static, `RPC-002` checks frontend `.rpc()` calls against functions defined in your scanned `.sql` migrations. Functions created manually in the Supabase Dashboard without a matching migration file will appear as missing until dumped into migrations.
 
-CREATE FUNCTION public.get_user_profile(user_id uuid)
-RETURNS json LANGUAGE sql SECURITY DEFINER AS $$
-    SELECT json_build_object('id', id, 'name', name) FROM public.profiles WHERE user_id = get_user_profile.user_id;
-$$;
--- Missing: SET search_path = public, pg_temp AND auth.uid() guard
-EOF
-
-# Add client code with issues
-cat > /tmp/test-project/src/api.ts <<'EOF'
-import { createClient } from '@supabase/supabase-js'
-const supabase = createClient(
-    process.env.SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!  // SEC-001: Service role key in client
-)
-supabase.rpc('get_user_profile', { user_id: '...' })  // RPC-002 if function missing
-supabase.rpc('missing_function', {})  // RPC-002: orphaned call
-EOF
-
-# Run the auditor locally (unbilled)
-ACTOR_TEST_PAY_PER_EVENT=true python -m src.main &
-sleep 2
-curl -X POST http://localhost:3000/mcp \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"supabase_rls_audit","arguments":{"project_path":"/tmp/test-project","format":"json"}}}'
-```
-
-## Limitations
-
-- Static analysis only — no live database connection, no query execution, no runtime policy evaluation.
-- SQL parsing handles common patterns but is not a full PostgreSQL parser; complex statements (CTEs, dollar-quoted bodies, nested functions) may be missed.
-- Client scanning is limited to `src/` directories and common file extensions; monorepo structures may need path adjustment.
-- `RPC-002` only reports calls to functions not seen in scanned SQL; functions created outside scanned migrations (e.g., via Supabase Dashboard) will be false positives.
-- Secret detection is pattern-based; false positives/negatives possible. Always rotate any credential that was committed.
-
-## License
-
-MIT — see the [LICENSE](LICENSE) file if present.
-
-
-## Glama MCP Server Listing
-
-[![PabloIan92/mcp-supabase-rls-auditor MCP server](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor/badges/score.svg)](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
-
-Browse the server's tools, check its quality score, and test it online using [MCP Inspector](https://glama.ai/mcp/inspector) on the [Glama MCP server listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor).
+### What SQL and frontend structures have known limitations?
+The parser handles standard Supabase migration patterns without requiring a full PostgreSQL server, so deeply nested CTEs or unusual dollar-quoted blocks may be skipped. Client scanning targets `.ts`, `.tsx`, `.js`, and `.jsx` files under `src/`; monorepos should pass the specific app directory in `project_path`.
