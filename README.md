@@ -2,9 +2,9 @@
 
 Catch missing Row Level Security (RLS), permissive `USING (true)` policies, unguarded `SECURITY DEFINER` RPCs, orphaned frontend `.rpc()` calls, and leaked service-role secrets before shipping to production. This **Apify Standby MCP server** lets **Supabase developers, indie SaaS founders, and security engineers** statically audit SQL migrations and TypeScript/JS client code in under 60 seconds.
 
-[Run on Apify Store](https://apify.com/pabloian92/mcp-supabase-rls-auditor) | [GitHub Source](https://github.com/PabloIan92/mcp-supabase-rls-auditor) | [Glama MCP Listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
+[Run on Apify Store](https://apify.com/pabloian92/mcp-supabase-rls-auditor?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Try Free In-Browser Scanner](https://pabloian92.github.io/supabase-rls-auditor/?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Pro Ruleset (`$49`)](https://pablian.gumroad.com/l/scdaox?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Glama MCP Listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
 
-[![Apify Actor](https://img.shields.io/badge/Apify-Standby%20MCP%20Actor-08AEE9?logo=apify)](https://apify.com/pabloian92/mcp-supabase-rls-auditor)
+[![Apify Actor](https://img.shields.io/badge/Apify-Standby%20MCP%20Actor-08AEE9?logo=apify)](https://apify.com/pabloian92/mcp-supabase-rls-auditor?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)
 [![Glama MCP Server](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor/badges/score.svg)](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
 
 ## Quickstart (Connect or Run Locally in <60 Seconds)
@@ -117,6 +117,16 @@ No. It performs 100% static analysis on local SQL migrations and `src/` client f
 
 ### Why did `RPC-002` flag an RPC function that exists in my Supabase Dashboard?
 Because the scan is static, `RPC-002` checks frontend `.rpc()` calls against functions defined in your scanned `.sql` migrations. Functions created manually in the Supabase Dashboard without a matching migration file will appear as missing until dumped into migrations.
+
+## Connected Security & DevOps Stack
+
+| Resource | Best For | Pricing |
+| :--- | :--- | :--- |
+| **[Supabase RLS Guard (Browser Scanner)](https://pabloian92.github.io/supabase-rls-auditor/?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)** | Paste SQL migrations locally (`connect-src 'none'`, zero upload) | **Free (`$0`)** · MIT License |
+| **[Supabase RLS Auditor Pro (Gumroad)](https://pablian.gumroad.com/l/scdaox?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)** | Extended CI/CD audit pack, remediation templates & Gateway Pro API key | **`$49` one-time** |
+| **[Webhook DLQ Shield (Gumroad)](https://pablian.gumroad.com/l/dtczmd?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)** | Zero-loss FastAPI + SQLite WAL webhook intake & replay for SaaS backends | **`$99` Blueprint** / **`$499` 72h DFY** |
+| **[n8n Reliability Auditor MCP (Apify)](https://apify.com/pabloian92/mcp-n8n-reliability-auditor?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)** | Audit n8n webhook & DLQ workflows directly from Cursor or Claude | **`$0.05/audit`** Pay-Per-Event |
+| **[24 Free Browser DevOps Micro-Tools](https://pabloian92.github.io/dev-automation-tools-hub/?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro)** | Zero-upload JSON, JWT, SQL, and webhook checks in one static hub | **Free (`$0`)** · MIT License |
 
 ### What SQL and frontend structures have known limitations?
 The parser handles standard Supabase migration patterns without requiring a full PostgreSQL server, so deeply nested CTEs or unusual dollar-quoted blocks may be skipped. Client scanning targets `.ts`, `.tsx`, `.js`, and `.jsx` files under `src/`; monorepos should pass the specific app directory in `project_path`.
