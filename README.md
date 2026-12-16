@@ -1,6 +1,6 @@
 # Supabase RLS & RPC Security Auditor MCP
 
-Catch missing Row Level Security (RLS), permissive `USING (true)` policies, unguarded `SECURITY DEFINER` RPCs, orphaned frontend `.rpc()` calls, and leaked service-role secrets before shipping to production. This **Apify Standby MCP server** lets **Supabase developers, indie SaaS founders, and security engineers** statically audit SQL migrations and TypeScript/JS client code in under 60 seconds.
+Supabase RLS & RPC Security Auditor MCP is an Apify Standby MCP server that statically audits Supabase SQL migrations and frontend `.rpc()` calls offline. Catch missing Row Level Security (RLS), permissive `USING (true)` policies, unguarded `SECURITY DEFINER` RPCs, orphaned frontend `.rpc()` calls, and leaked service-role secrets before shipping to production. This **Apify Standby MCP server** lets **Supabase developers, indie SaaS founders, and security engineers** statically audit SQL migrations and TypeScript/JS client code in under 60 seconds.
 
 [Run on Apify Store](https://apify.com/pabloian92/mcp-supabase-rls-auditor?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Try Free In-Browser Scanner](https://pabloian92.github.io/supabase-rls-auditor/?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Pro Ruleset (`$49`)](https://pablian.gumroad.com/l/scdaox?utm_source=github&utm_medium=readme&utm_campaign=mcp-supabase-rls-cro) | [Glama MCP Listing](https://glama.ai/mcp/servers/PabloIan92/mcp-supabase-rls-auditor)
 
