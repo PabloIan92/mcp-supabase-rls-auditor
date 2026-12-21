@@ -270,5 +270,129 @@ def test_scanner_integration_with_temp_files():
         assert "missing_fn" in rpc002[0]["fix"]
 
 
+def test_safe_read_blocks_traversal_symlinks_extensions_and_oversize():
+    """Verify safe_read enforces strict MCP Roots boundary, allowlist, and size cap."""
+    from auditor.safe_io import (
+        ExtensionNotAllowedError,
+        PathGuardError,
+        PayloadTooLargeError,
+        safe_read,
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base = Path(tmpdir)
+        root = base / "root"
+        (root / "migrations").mkdir(parents=True)
+        outside = base / "outside.sql"
+        outside.write_text("CREATE TABLE public.leak (id int);", encoding="utf-8")
+        (root / "migrations" / "001.sql").write_text("CREATE TABLE public.ok (id int);", encoding="utf-8")
+        (root / ".env.example").write_text("VITE_API_SECRET=<your-secret>\n", encoding="utf-8")
+        (root / "migrations" / "evil.sh").write_text("echo nope\n", encoding="utf-8")
+        (root / "migrations" / "huge.sql").write_text("a" * 2048, encoding="utf-8")
+        (root / "migrations" / "escape.sql").symlink_to(outside)
+
+        assert "public.ok" in safe_read(root, "migrations/001.sql")
+        assert "VITE_API_SECRET" in safe_read(root, ".env.example")
+
+        with pytest.raises(PathGuardError):
+            safe_read(root, "../outside.sql")
+        with pytest.raises(PathGuardError):
+            safe_read(root, str(outside))
+        with pytest.raises(PathGuardError):
+            safe_read(root, "migrations/escape.sql")
+        with pytest.raises(ExtensionNotAllowedError):
+            safe_read(root, "migrations/evil.sh")
+        with pytest.raises(PayloadTooLargeError):
+            safe_read(root, "migrations/huge.sql", max_bytes=1024)
+
+
+def test_scan_project_enforces_allowed_roots_and_symlink_containment():
+    """Verify scan_project blocks out-of-root targets and symlink escapes."""
+    from auditor import PathGuardError, scan_project
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base = Path(tmpdir)
+        allowed = base / "allowed"
+        forbidden = base / "forbidden"
+        (allowed / "migrations").mkdir(parents=True)
+        (forbidden / "migrations").mkdir(parents=True)
+        (allowed / "migrations" / "001.sql").write_text("CREATE TABLE public.ok (id int);", encoding="utf-8")
+        (forbidden / "migrations" / "001.sql").write_text("CREATE TABLE public.secret (id int);", encoding="utf-8")
+
+        with pytest.raises(PathGuardError):
+            scan_project(forbidden, allowed_roots=[allowed])
+
+        ok_findings = scan_project(allowed, allowed_roots=[allowed])
+        assert len(ok_findings) == 1
+
+        (allowed / "migrations" / "002_escape.sql").symlink_to(forbidden / "migrations" / "001.sql")
+        with pytest.raises(PathGuardError):
+            scan_project(allowed, allowed_roots=[allowed])
+
+
+@pytest.mark.asyncio
+async def test_mcp_strict_schema_and_is_error_responses():
+    """Verify additionalProperties: false, mutually exclusive description, and is_error: true on invalid inputs."""
+    from auditor.safe_io import MAX_FILE_BYTES, sanitize_error_message
+
+    assert AUDIT_TOOL.input_schema.get("additionalProperties") is False
+    assert "Do NOT use this tool" in AUDIT_TOOL.description
+
+    server = create_mcp_server()
+    tools = await server.list_tools()
+    assert tools[0].input_schema.get("additionalProperties") is False
+
+    # Reject unknown extra property with is_error=True
+    extra_res = await server.call_tool(
+        "supabase_rls_audit",
+        {
+            "sql_files": {"migrations/001.sql": "CREATE TABLE public.notes (id int);"},
+            "unexpected_param": True,
+        },
+    )
+    assert extra_res.is_error is True
+    extra_payload = json.loads(extra_res.content[0].text)
+    assert extra_payload["error"]["code"] == "INVALID_ARGUMENTS"
+
+    # Reject path traversal virtual key with is_error=True
+    traversal_res = await server.call_tool(
+        "supabase_rls_audit",
+        {"sql_files": {"../etc/passwd.sql": "CREATE TABLE public.notes (id int);"}},
+    )
+    assert traversal_res.is_error is True
+    assert json.loads(traversal_res.content[0].text)["error"]["code"] == "PATH_OUTSIDE_ROOT"
+
+    # Reject disallowed extension with is_error=True
+    bad_ext_res = await server.call_tool(
+        "supabase_rls_audit",
+        {"sql_files": {"migrations/evil.sh": "echo pwn"}},
+    )
+    assert bad_ext_res.is_error is True
+    assert json.loads(bad_ext_res.content[0].text)["error"]["code"] == "EXTENSION_NOT_ALLOWED"
+
+    # Reject oversize SQL payload with is_error=True
+    oversize_res = await server.call_tool(
+        "supabase_rls_audit",
+        {"sql_files": {"migrations/huge.sql": "a" * (MAX_FILE_BYTES + 10)}},
+    )
+    assert oversize_res.is_error is True
+    assert json.loads(oversize_res.content[0].text)["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+    # Reject invalid fail_on with is_error=True
+    bad_fail_on = await server.call_tool(
+        "supabase_rls_audit",
+        {
+            "sql_files": {"migrations/001.sql": "CREATE TABLE public.notes (id int);"},
+            "fail_on": "invalid_level",
+        },
+    )
+    assert bad_fail_on.is_error is True
+
+    # Verify secret/stacktrace sanitization
+    redacted = sanitize_error_message("Fail SUPABASE_SERVICE_ROLE_KEY=super_secret_12345\nTraceback line 1")
+    assert "super_secret_12345" not in redacted
+    assert "Traceback" not in redacted
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

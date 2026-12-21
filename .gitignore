@@ -38,3 +38,4 @@ htmlcov/
 # Local dev
 .env
 .env.local
+node_modules/

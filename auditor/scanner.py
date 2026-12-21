@@ -8,9 +8,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .rules import RULES
+from .safe_io import (
+    ALLOWED_FILENAMES,
+    CLIENT_EXTENSIONS,
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_TOTAL_BYTES,
+    PayloadTooLargeError,
+    SQL_EXTENSIONS,
+    assert_within_allowed_roots,
+    safe_read,
+)
 
 SKIP_DIRS = {"node_modules", ".git", "dist", "build"}
-CLIENT_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 IDENT = r'(?:(?:"[^"]+"|[A-Za-z_][\w$]*)\.)?(?:"[^"]+"|[A-Za-z_][\w$]*)'
 TABLE_CREATE = re.compile(r'\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(public\.(?:"[^"]+"|[\w]+))(?=\s|\()', re.I)
 TABLE_ENABLE = re.compile(r'\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(public\.(?:"[^"]+"|[\w]+))\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b', re.I)
@@ -137,16 +147,18 @@ def _sql_statements(text: str) -> list[tuple[int, str]]:
     return [(start, clean[start:end]) for start, end in zip(starts, starts[1:] + [len(clean)]) if clean[start:end].strip()]
 
 
-def _files(root: Path) -> tuple[list[Path], list[Path]]:
+def _files(root: Path, max_files: int = MAX_FILES) -> tuple[list[Path], list[Path]]:
     sql: list[Path] = []
     client: list[Path] = []
     for directory, dirs, names in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for filename in names:
+        for filename in sorted(names):
+            if len(sql) + len(client) >= max_files:
+                raise PayloadTooLargeError(f"Project exceeds maximum allowed {max_files} scannable files.")
             path = Path(directory) / filename
-            if path.suffix.lower() == ".sql":
+            if path.suffix.lower() in SQL_EXTENSIONS:
                 sql.append(path)
-            elif path.parent == root and filename == ".env.example":
+            elif path.parent == root and filename in ALLOWED_FILENAMES:
                 client.append(path)
             elif path.suffix.lower() in CLIENT_EXTENSIONS and "src" in path.relative_to(root).parts[:-1]:
                 client.append(path)
@@ -175,19 +187,35 @@ def _secret_offsets(text: str, env_example: bool) -> list[int]:
     return offsets
 
 
-def scan_project(target: str | Path) -> list[Finding]:
+def scan_project(
+    target: str | Path,
+    *,
+    allowed_roots: list[str | Path] | None = None,
+    max_file_bytes: int = MAX_FILE_BYTES,
+    max_total_bytes: int = MAX_TOTAL_BYTES,
+    max_files: int = MAX_FILES,
+) -> list[Finding]:
     """Return findings for a project, ordered by rule and source location."""
-    root = Path(target).resolve()
-    if not root.is_dir():
-        raise ValueError(f"Target is not a directory: {target}")
-    sql_files, client_files = _files(root)
+    root = assert_within_allowed_roots(target, allowed_roots=allowed_roots)
+    sql_files, client_files = _files(root, max_files=max_files)
     findings: list[Finding] = []
     tables: list[tuple[Path, str, int, str]] = []
     enabled: set[str] = set()
     functions: set[str] = set()
+    total_bytes = 0
 
     for path in sql_files:
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        rel_path = path.relative_to(root)
+        text = safe_read(
+            root,
+            rel_path,
+            allowed_extensions=SQL_EXTENSIONS,
+            allowed_filenames=frozenset(),
+            max_bytes=max_file_bytes,
+        )
+        total_bytes += len(text.encode("utf-8"))
+        if total_bytes > max_total_bytes:
+            raise PayloadTooLargeError(f"Total scanned content exceeds {max_total_bytes} bytes limit.")
         for start, statement in _sql_statements(text):
             for match in TABLE_CREATE.finditer(statement):
                 tables.append((path, text, start + match.start(), _name(match.group(1))))
@@ -218,7 +246,17 @@ def scan_project(target: str | Path) -> list[Finding]:
             findings.append(_finding("RLS-001", path, root, text, offset, name=name.rsplit(".", 1)[-1]))
 
     for path in client_files:
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        rel_path = path.relative_to(root)
+        text = safe_read(
+            root,
+            rel_path,
+            allowed_extensions=CLIENT_EXTENSIONS,
+            allowed_filenames=ALLOWED_FILENAMES,
+            max_bytes=max_file_bytes,
+        )
+        total_bytes += len(text.encode("utf-8"))
+        if total_bytes > max_total_bytes:
+            raise PayloadTooLargeError(f"Total scanned content exceeds {max_total_bytes} bytes limit.")
         for offset in _secret_offsets(text, path.name == ".env.example"):
             findings.append(_finding("SEC-001", path, root, text, offset))
         if path.name != ".env.example":

@@ -8,8 +8,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from auditor.safe_io import (
+    ALLOWED_FILENAMES,
+    CLIENT_EXTENSIONS as SAFE_CLIENT_EXTENSIONS,
+    MAX_FILE_BYTES,
+    MAX_INLINE_FILES,
+    MAX_INLINE_TOTAL_BYTES,
+    PayloadTooLargeError,
+    SQL_EXTENSIONS,
+    validate_virtual_path,
+)
+
 SKIP_DIRS = {"node_modules", ".git", "dist", "build"}
-CLIENT_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
+CLIENT_EXTENSIONS = set(SAFE_CLIENT_EXTENSIONS)
 IDENT = r'(?:(?:"[^"]+"|[A-Za-z_][\w$]*)\.)?(?:"[^"]+"|[A-Za-z_][\w$]*)'
 TABLE_CREATE = re.compile(r'\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(public\.(?:"[^"]+"|[\w]+))(?=\s|\()', re.I)
 TABLE_ENABLE = re.compile(r'\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(public\.(?:"[^"]+"|[\w]+))\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b', re.I)
@@ -197,18 +208,49 @@ def _secret_offsets(text: str, env_example: bool) -> list[int]:
     return offsets
 
 
-def _normalize_files(files, prefix: str, extension: str = "") -> list[tuple[str, str]]:
-    """Normalize file input to (filename, content) pairs.
+def _normalize_files(
+    files,
+    prefix: str,
+    extension: str = "",
+    *,
+    allowed_extensions: frozenset[str],
+    allowed_filenames: frozenset[str] = frozenset(),
+) -> list[tuple[str, str]]:
+    """Normalize and validate file input to (filename, content) pairs.
 
     Accepts a list of contents (auto-named {prefix}_N{extension}) or a dict of
-    {filename: content} (keys preserved as filenames).
+    {filename: content} (keys validated against path traversal and extension allowlist).
     """
     if isinstance(files, dict):
-        return list(files.items())
-    return [(f"{prefix}_{i + 1}{extension}", text) for i, text in enumerate(files)]
+        pairs: list[tuple[str, str]] = []
+        for rel_path, text in files.items():
+            safe_name = validate_virtual_path(
+                rel_path,
+                allowed_extensions=allowed_extensions,
+                allowed_filenames=allowed_filenames,
+            )
+            if not isinstance(text, str):
+                raise ValueError(f'File content for "{safe_name}" must be a string.')
+            pairs.append((safe_name, text))
+        return pairs
+    if isinstance(files, list):
+        pairs = []
+        for i, text in enumerate(files):
+            if not isinstance(text, str):
+                raise ValueError(f'File content at index {i} must be a string.')
+            pairs.append((f"{prefix}_{i + 1}{extension}", text))
+        return pairs
+    raise ValueError(f"{prefix} files must be a list of strings or a dict mapping relative paths to strings.")
 
 
-def audit_supabase(sql_files: list[str] | dict[str, str], client_files: list[str] | dict[str, str]) -> dict:
+def audit_supabase(
+    sql_files: list[str] | dict[str, str],
+    client_files: list[str] | dict[str, str],
+    *,
+    max_files: int = MAX_INLINE_FILES,
+    max_file_bytes: int = MAX_FILE_BYTES,
+    max_total_bytes: int = MAX_INLINE_TOTAL_BYTES,
+) -> dict:
     """
     Audit Supabase SQL migrations and client code.
 
@@ -219,13 +261,40 @@ def audit_supabase(sql_files: list[str] | dict[str, str], client_files: list[str
     Returns:
         Dict with summary and findings.
     """
+    sql_pairs = _normalize_files(
+        sql_files,
+        "migration",
+        ".sql",
+        allowed_extensions=SQL_EXTENSIONS,
+        allowed_filenames=frozenset(),
+    )
+    client_pairs = _normalize_files(
+        client_files,
+        "client",
+        ".ts",
+        allowed_extensions=SAFE_CLIENT_EXTENSIONS,
+        allowed_filenames=ALLOWED_FILENAMES,
+    )
+
+    if len(sql_pairs) + len(client_pairs) > max_files:
+        raise PayloadTooLargeError(f"Audit input exceeds maximum allowed {max_files} files.")
+
+    total_bytes = 0
+    for file_name, text in (*sql_pairs, *client_pairs):
+        size = len(text.encode("utf-8"))
+        if size > max_file_bytes:
+            raise PayloadTooLargeError(f'File "{file_name}" exceeds maximum allowed size of {max_file_bytes} bytes.')
+        total_bytes += size
+        if total_bytes > max_total_bytes:
+            raise PayloadTooLargeError(f"Audit payload exceeds total {max_total_bytes} bytes limit.")
+
     findings: list[Finding] = []
     tables: list[tuple[str, str, int, str]] = []
     enabled: set[str] = set()
     functions: set[str] = set()
 
     # Process SQL files
-    for file_name, text in _normalize_files(sql_files, "migration", ".sql"):
+    for file_name, text in sql_pairs:
         for start, statement in _sql_statements(text):
             for match in TABLE_CREATE.finditer(statement):
                 tables.append((file_name, text, start + match.start(), _name(match.group(1))))
@@ -257,7 +326,7 @@ def audit_supabase(sql_files: list[str] | dict[str, str], client_files: list[str
             findings.append(_finding("RLS-001", file_name, text, offset, name=name.rsplit(".", 1)[-1]))
 
     # Process client files
-    for file_name, text in _normalize_files(client_files, "client", ".ts"):
+    for file_name, text in client_pairs:
         is_env_example = file_name == ".env.example"
 
         for offset in _secret_offsets(text, is_env_example):

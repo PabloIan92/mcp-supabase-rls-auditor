@@ -8,22 +8,61 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from apify import Actor
 from mcp.server import MCPServer
-from mcp.server.streamable_http import StreamableHTTPServerTransport
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import TextContent, Tool
+from mcp.server.streamable_http import StreamableHTTPServerTransport
+from mcp.types import CallToolResult, TextContent, Tool
 
+from auditor.safe_io import (
+    MAX_ENV_EXAMPLE_BYTES,
+    MAX_FILE_BYTES,
+    MAX_INLINE_FILES,
+    PayloadTooLargeError,
+    sanitize_error_message,
+)
 from .logic import audit_supabase
+
+MAX_HTTP_BODY_BYTES = 128_000
+REQUEST_TIMEOUT_SECONDS = 25.0
+VALID_FAIL_ON = frozenset({"critical", "high", "none"})
+ALLOWED_AUDIT_ARGUMENTS = frozenset({"sql_files", "client_files", "env_example", "fail_on"})
+
+
+def _error_result(code: str, error: BaseException | str) -> CallToolResult:
+    payload = {
+        "error": {
+            "code": code,
+            "message": sanitize_error_message(error),
+        }
+    }
+    return CallToolResult(
+        is_error=True,
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
+    )
 
 
 class SupabaseMCPServer(MCPServer):
-    """MCP server that raises ValueError for unknown tools (keeps call_tool contract)."""
+    """MCP server with strict additionalProperties validation and structured is_error responses."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context=None):
+        if name == "supabase_rls_audit":
+            if not isinstance(arguments, dict):
+                return _error_result("INVALID_ARGUMENTS", "Tool arguments must be a JSON object.")
+            extra_keys = sorted(set(arguments.keys()) - ALLOWED_AUDIT_ARGUMENTS)
+            if extra_keys:
+                return _error_result(
+                    "INVALID_ARGUMENTS",
+                    f"Unexpected argument(s) rejected by strict schema: {', '.join(extra_keys)}",
+                )
+            if "fail_on" in arguments and arguments["fail_on"] not in VALID_FAIL_ON:
+                return _error_result(
+                    "INVALID_ARGUMENTS",
+                    'Invalid "fail_on" value; expected one of: critical, high, none.',
+                )
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as e:
@@ -33,18 +72,24 @@ class SupabaseMCPServer(MCPServer):
 # MCP Tool Schemas
 audit_schema = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "sql_files": {
             "type": "object",
-            "description": "SQL migration file contents keyed by filename",
+            "maxProperties": MAX_INLINE_FILES,
+            "additionalProperties": {"type": "string", "maxLength": MAX_FILE_BYTES},
+            "description": "SQL migration file contents keyed by relative .sql filename (no traversal).",
         },
         "client_files": {
             "type": "object",
-            "description": "Client code file contents keyed by filename",
+            "maxProperties": MAX_INLINE_FILES,
+            "additionalProperties": {"type": "string", "maxLength": MAX_FILE_BYTES},
+            "description": "Client code file contents keyed by relative .ts/.tsx/.js/.jsx or .env.example filename.",
         },
         "env_example": {
             "type": "string",
-            "description": ".env.example file contents",
+            "maxLength": MAX_ENV_EXAMPLE_BYTES,
+            "description": ".env.example file contents (max 65,536 characters).",
         },
         "fail_on": {
             "type": "string",
@@ -59,15 +104,18 @@ audit_schema = {
 AUDIT_TOOL = Tool(
     name="supabase_rls_audit",
     description=(
-        "Static security audit for Supabase SQL migrations and client code. "
+        "Use this tool ONLY for static security auditing of Supabase SQL migrations, client code, and .env.example text. "
         "Checks: RLS enablement on public tables (RLS-001), policy scope with true clauses (RLS-002), "
         "SECURITY DEFINER function search_path and auth guards (RPC-001), orphaned .rpc() calls (RPC-002), "
         "and exposed service-role secrets/JWTs in client bundles (SEC-001). "
-        "Returns findings with actionable fixes. Costs $0.05 per successful audit."
+        "Returns findings with actionable fixes. Costs $0.05 per successful audit. "
+        "Do NOT use this tool to connect to a live Postgres/Supabase database, run SQL queries, "
+        "or audit MikroTik/n8n infrastructure."
     ),
     input_schema=audit_schema,
     output_schema={
         "type": "object",
+        "additionalProperties": False,
         "properties": {
             "summary": {"type": "object"},
             "findings": {"type": "array"},
@@ -97,13 +145,37 @@ def create_mcp_server() -> SupabaseMCPServer:
         sql_files: list[str] | dict[str, str],
         client_files: dict[str, str] | None = None,
         env_example: str = "",
-        fail_on: str = "none",
-    ) -> str:
-        files = dict(client_files or {})
-        if env_example:
-            files[".env.example"] = env_example
-        result = audit_supabase(sql_files, files)
-        return json.dumps(await bill_and_return("supabase-rls-audit", result), ensure_ascii=False)
+        fail_on: Literal["critical", "high", "none"] = "none",
+    ) -> CallToolResult:
+        try:
+            if fail_on not in VALID_FAIL_ON:
+                return _error_result(
+                    "INVALID_ARGUMENTS",
+                    'Invalid "fail_on" value; expected one of: critical, high, none.',
+                )
+            if len(env_example.encode("utf-8")) > MAX_ENV_EXAMPLE_BYTES:
+                raise PayloadTooLargeError(
+                    f"env_example exceeds maximum allowed size of {MAX_ENV_EXAMPLE_BYTES} bytes."
+                )
+            files = dict(client_files or {})
+            if env_example:
+                files[".env.example"] = env_example
+            result = audit_supabase(sql_files, files)
+            billed = await bill_and_return("supabase-rls-audit", result)
+            return CallToolResult(
+                is_error=False,
+                content=[TextContent(type="text", text=json.dumps(billed, ensure_ascii=False))],
+            )
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "code", None) or ("BILLING_LIMIT_EXCEEDED" if isinstance(exc, RuntimeError) else "INVALID_INPUT")
+            return _error_result(code, exc)
+
+    registered = server._tool_manager.get_tool("supabase_rls_audit")
+    if registered is not None and isinstance(registered.parameters, dict):
+        registered.parameters["additionalProperties"] = False
+        props = registered.parameters.get("properties", {})
+        if "env_example" in props:
+            props["env_example"]["maxLength"] = MAX_ENV_EXAMPLE_BYTES
 
     return server
 
@@ -139,14 +211,27 @@ class MCPHandler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
-        content_length = int(self.headers.get("Content-Length", "0"))
-        if content_length > 128000:
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_response(400)
+            self.end_headers()
+            return
+        if content_length < 0:
+            self.send_response(400)
+            self.end_headers()
+            return
+        if content_length > MAX_HTTP_BODY_BYTES:
             self.send_response(413)
             self.end_headers()
             return
         body = self.rfile.read(content_length)
         if not body:
             self.send_response(400)
+            self.end_headers()
+            return
+        if len(body) > MAX_HTTP_BODY_BYTES:
+            self.send_response(413)
             self.end_headers()
             return
         asyncio.run(self._handle_mcp(body))
@@ -157,7 +242,6 @@ class MCPHandler(BaseHTTPRequestHandler):
                 is_json_response_enabled=True,
             )
             await self.mcp_server.session_manager  # noqa: B018 (ensures init)
-            # Build a minimal ASGI scope around the raw HTTP exchange.
             scope = {
                 "type": "http",
                 "asgi": {"version": "3.0"},
@@ -184,20 +268,30 @@ class MCPHandler(BaseHTTPRequestHandler):
             async def send(message: dict[str, Any]):
                 sent.append(message)
 
-            await transport.handle_request(scope, receive, send)
+            await asyncio.wait_for(
+                transport.handle_request(scope, receive, send),
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
 
-            # Relay the first http.response.start/body messages back.
             for message in sent:
                 if message.get("type") == "http.response.start":
                     self.send_response(message.get("status", 200))
                     for name, value in message.get("headers", []):
-                        self.send_header(name.decode() if isinstance(name, bytes) else name,
-                                         value.decode() if isinstance(value, bytes) else value)
+                        self.send_header(
+                            name.decode() if isinstance(name, bytes) else name,
+                            value.decode() if isinstance(value, bytes) else value,
+                        )
                     self.end_headers()
                 elif message.get("type") == "http.response.body":
                     self.wfile.write(message.get("body", b""))
+        except TimeoutError:
+            if not self.wfile.closed and not getattr(self, "_headers_sent", False):
+                self.send_response(408)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":"Request timed out"}')
         except Exception as error:  # noqa: BLE001
-            print(f"MCP request failed: {error}", file=sys.stderr)
+            print(f"MCP request failed: {sanitize_error_message(error)}", file=sys.stderr)
             if not self.wfile.closed and not getattr(self, "_headers_sent", False):
                 try:
                     self.send_response(500)
@@ -251,7 +345,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     except Exception as e:
-        print(f"Server error: {e}", file=sys.stderr)
+        print(f"Server error: {sanitize_error_message(e)}", file=sys.stderr)
         return 1
     return 0
 
